@@ -1,0 +1,29 @@
+import { chromium } from 'playwright';
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { resolve, extname } from 'node:path';
+import assert from 'node:assert/strict';
+const root=process.cwd();
+const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.png':'image/png','.webmanifest':'application/manifest+json'};
+const server=createServer(async(req,res)=>{try{const path=resolve(root,'.'+new URL(req.url,'http://127.0.0.1').pathname.replace(/\/$/,'/index.html'));if(!path.startsWith(root+'/'))throw Error('path');const data=await readFile(path);res.writeHead(200,{'Content-Type':mime[extname(path)]||'application/octet-stream'});res.end(data)}catch{res.writeHead(404);res.end('Not found')}});
+await new Promise(r=>server.listen(8765,'127.0.0.1',r));
+const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
+let context;
+try{
+context=await browser.newContext({viewport:{width:360,height:800},isMobile:true,hasTouch:true,acceptDownloads:true});
+const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());const url='http://127.0.0.1:8765/';
+const wait=async(id,t,timeout=20000)=>page.locator(id).filter({hasText:t}).waitFor({timeout});
+await page.goto(url);await wait('#status','Prêt');await wait('#offline','Interface hors ligne prête');
+assert.equal(await page.locator('#agent option').count(),12);
+await page.locator('[data-tab=mem]').click();await page.locator('#noteTitle').fill('Montage');await page.locator('#noteText').fill('Cinéma : montage avec raccord de mouvement.');await page.locator('#noteSave').click();await wait('#notes','Montage');
+await page.locator('#importNote').setInputFiles({name:'cours.txt',mimeType:'text/plain',buffer:Buffer.from('Apprendre le cadrage')});await wait('#notes','cours.txt');
+await page.locator('[data-tab=chat]').click();await page.locator('#question').fill('cinéma montage');await page.locator('#send').click();await wait('#answer','raccord de mouvement');await page.locator('#correction').fill('Préciser le sens du raccord.');await page.locator('#correct').click();await wait('#status','Correction conservée');
+await page.locator('[data-tab=learning]').click();for(let i=0;i<7;i++){await page.locator('#learn').click();await page.waitForFunction(n=>document.querySelectorAll('#skills article').length===n,i+1);}
+assert.equal(await page.locator('#skills article').count(),7);
+await page.locator('#skillSelect').selectOption('Normaliser');await page.locator('#skillInput').fill('  NIKO    JARVIS ');await page.locator('#runSkill').click();await wait('#skillOutput','niko jarvis');await page.locator('#exam').click();await wait('#exams','16/16');
+await page.locator('[data-tab=settings]').click();const dl=page.waitForEvent('download');await page.locator('#export').click();const download=await dl;assert.equal(download.suggestedFilename(),'niko-jarvis-memoire.json');const saved=await download.path();assert.ok(saved);
+await page.locator('#reset').click();await wait('#counts','0 notes');await page.locator('#restore').setInputFiles(saved);await wait('#counts','2 notes');
+await page.reload();await wait('#counts','7/7 skills');await wait('#offline','Interface hors ligne prête');await context.setOffline(true);await page.reload();await wait('#counts','7/7 skills');await page.locator('[data-tab=learning]').click();await page.locator('#skillSelect').selectOption('Inverser');await page.locator('#skillInput').fill('abc');await page.locator('#runSkill').click();await wait('#skillOutput','cba');await context.setOffline(false);
+assert.deepEqual(errors,[]);console.log('PASS navigateur mobile simulé : interface, 12 agents, import, recherche, correction, 7 skills, examen, sauvegarde/restauration, redémarrage, hors ligne.');
+if(process.env.REAL_MODEL==='1'){await page.locator('[data-tab=settings]').click();await page.locator('#load').click();await wait('#engine','Qwen chargé',900000);await page.locator('[data-tab=chat]').click();await page.locator('#question').fill('Réponds uniquement par le mot BONJOUR.');await page.locator('#send').click();await wait('#engine','réponse locale reçue',240000);const answer=await page.locator('#answer').textContent();assert.ok(answer.trim().length>0);console.log('PASS inférence Qwen ONNX WASM réelle : '+answer.slice(0,200));await page.locator('[data-tab=settings]').click();await page.locator('#stop').click();await wait('#engine','Moteur arrêté');}
+}finally{await context?.close();await browser.close();await new Promise(r=>server.close(r));}

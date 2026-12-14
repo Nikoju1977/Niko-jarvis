@@ -1,0 +1,38 @@
+name: PWA - verification Android browser
+on:
+  push:
+    branches: [gh-pages]
+    paths:
+      - '*.js'
+      - '*.mjs'
+      - '*.html'
+      - '*.css'
+      - '*.webmanifest'
+      - '.github/workflows/pwa-test.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser:
+    if: github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      REAL_MODEL: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Syntax and core tests
+        run: |
+          node --check app.js
+          node --check model.js
+          node --check sw.js
+          node test-core.mjs
+      - name: Prepare real Chromium
+        run: |
+          npm install --no-save playwright@1.51.1
+          npx playwright install --with-deps chromium
+      - name: Functional tests and local inference
+        run: node test-browser.mjs
