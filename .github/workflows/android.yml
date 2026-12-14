@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - NIKO-JARVIS-RC3-BUILD-KIT.zip
+      - .github/workflows/android.yml
 permissions:
   contents: read
 concurrency:
@@ -47,7 +48,14 @@ jobs:
           python -m unittest -v test_local_llama test_release test_readiness_inference test_mobile
           python smoke_local.py
       - name: Install Android SDK packages
-        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - name: Verify Android SDK
+        run: |
+          command -v sdkmanager
+          test -f "$ANDROID_HOME/platforms/android-35/android.jar"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
       - name: Build debug APK
         working-directory: source/android
         run: gradle --no-daemon :app:assembleDebug
