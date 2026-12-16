@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 const adb = (...args) => execFileSync('adb', args, {encoding:'utf8',timeout:15000}).trim();
 const [device] = await android.devices();
 assert.ok(device && device.serial().startsWith('emulator-'), 'An isolated emulator is required');
-assert.equal(adb('shell','getprop','ro.build.version.sdk'),'33');
+assert.equal(adb('shell','getprop','ro.build.version.sdk'),'35');
 device.setDefaultTimeout(45000);
 let context, page, pulse;
 const samples = () => {
@@ -31,7 +31,7 @@ async function generate(offline) {
   assert.match(await page.locator('#engine').textContent(),/réponse locale reçue/);
   const a=await page.locator('#answer').textContent();
   assert.ok(a.trim().length);
-  console.log('PASS Qwen on Android 13',offline?'offline':'online',a.slice(0,100));
+  console.log('PASS Qwen on Android 15',offline?'offline':'online',a.slice(0,100));
   samples();
   await page.locator('[data-tab=settings]').click();
   await page.locator('#stop').click();

@@ -1,9 +1,9 @@
-name: Qwen on Android 13
+name: Qwen on Android 15
 on:
   push:
     branches: [fix/qwen-android]
     paths:
-      - '.github/workflows/qwen-android-13.yml'
+      - '.github/workflows/qwen-android.yml'
       - 'android-ci/**'
       - '*.js'
       - '*.html'
@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Check test and install Android 13 system image
+      - name: Check runner environment and Playwright
         run: |
           set -euo pipefail
           node --check android-ci/qwen.mjs
@@ -29,17 +29,23 @@ jobs:
             sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           fi
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
-          sdkmanager --install 'emulator' 'platform-tools' 'system-images;android-33;google_apis;x86_64' </dev/null > "$RUNNER_TEMP/sdk.log" || { tail -c 1000 "$RUNNER_TEMP/sdk.log"; exit 1; }
-          emulator -accel-check
-          echo no | avdmanager create avd --name Jarvis13 --package 'system-images;android-33;google_apis;x86_64' --device pixel_5
           npm install --ignore-scripts --no-save --no-audit --no-fund playwright@1.51.1
+      - name: Install Android 15 system image
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          df -h .
+          sdkmanager --install 'emulator' 'platform-tools' 'system-images;android-35;google_apis;x86_64' </dev/null > "$RUNNER_TEMP/sdk.log" || { tail -c 1000 "$RUNNER_TEMP/sdk.log"; exit 1; }
+          emulator -accel-check
+          echo no | avdmanager create avd --name Jarvis15 --package 'system-images;android-35;google_apis;x86_64' --device pixel_5
       - name: Launch virtual phone with 4 GiB RAM and inspect stock Chrome
         timeout-minutes: 5
         run: |
           set -euo pipefail
           export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
           adb start-server
-          emulator -avd Jarvis13 -memory 4096 -cores 2 -partition-size 6144 -no-boot-anim -no-window -no-snapshot -no-audio -gpu swiftshader_indirect -camera-back none -camera-front none -no-metrics > "$RUNNER_TEMP/avd.log" 2>&1 &
+          emulator -avd Jarvis15 -memory 4096 -cores 2 -partition-size 6144 -no-boot-anim -no-window -no-snapshot -no-audio -gpu swiftshader_indirect -camera-back none -camera-front none -no-metrics > "$RUNNER_TEMP/avd.log" 2>&1 &
           pid=$!
           for i in {1..100}; do
             kill -0 "$pid" || { tail -50 "$RUNNER_TEMP/avd.log"; exit 1; }
