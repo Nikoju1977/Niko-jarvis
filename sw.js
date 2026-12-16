@@ -1,1 +1,48 @@
-const CACHE="niko-jarvis-shell-v2";const RUNTIME="niko-jarvis-ml-runtime-v1";const SHELL=["./","./index.html","./style.css","./app.js","./model.js","./manifest.webmanifest","./icon-192.png","./icon-512.png"];self.addEventListener("install",e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(SHELL)).then(()=>self.skipWaiting())));self.addEventListener("activate",e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith("niko-jarvis-shell-")&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));self.addEventListener("fetch",e=>{if(e.request.method!=="GET")return;const u=new URL(e.request.url);if(u.origin==="https://cdn.jsdelivr.net"&&(/^\/npm\/@huggingface\/transformers@3\.8\.1(?:\/|$)/.test(u.pathname)||/^\/npm\/onnxruntime-web@[^/]+\//.test(u.pathname))){e.respondWith(caches.open(RUNTIME).then(async c=>{const hit=await c.match(e.request);if(hit)return hit;const r=await fetch(e.request);if(r.ok)try{await c.put(e.request,r.clone())}catch{}return r}));return;}if(u.origin!==self.location.origin||!u.href.startsWith(self.registration.scope))return;if(e.request.mode==="navigate"){e.respondWith(fetch(e.request).catch(()=>caches.match("./index.html")));return;}e.respondWith(caches.match(e.request).then(r=>r||fetch(e.request)));});
+const CACHE = "niko-jarvis-shell-1.1.0";
+const RUNTIME = "niko-jarvis-gguf-runtime-v1";
+const SHELL = ["./","./index.html","./style.css?v=1.1.0","./app.js?v=1.1.0",
+  "./model.js?v=1.1.0","./qwen-store.js?v=1.1.0","./manifest.webmanifest","./icon-192.png","./icon-512.png"];
+const ML = new Set([
+  "@wllama/wllama@4.0.0/esm/index.js",
+  "@wllama/wllama@4.0.0/esm/wasm/wllama.wasm",
+  "@wllama/wllama-compat@4.0.0/wasm/wllama.wasm",
+  "hash-wasm@4.12.0/dist/index.esm.js"
+].map(p => "https://cdn.jsdelivr.net/npm/" + p));
+
+self.addEventListener("install", e => e.waitUntil((async () => {
+  const cache = await caches.open(CACHE);
+  await cache.addAll(SHELL.map(x => new Request(x, {cache:"reload"})));
+  await self.skipWaiting();
+})()));
+
+self.addEventListener("activate", e => e.waitUntil((async () => {
+  for (const k of await caches.keys()) {
+    if (k.startsWith("niko-jarvis-shell-") && k !== CACHE) await caches.delete(k);
+  }
+  await self.clients.claim();
+})()));
+
+async function cached(name, req) {
+  const c = await caches.open(name);
+  const hit = await c.match(req);
+  if (hit) return hit;
+  const r = await fetch(req);
+  if (name === RUNTIME && r.ok && r.status === 200) {
+    try { await c.put(req, r.clone()); } catch {}
+  }
+  return r;
+}
+
+self.addEventListener("fetch", e => {
+  const req = e.request;
+  if (req.method !== "GET") return;
+  // Only small runtime files enter Cache Storage. Never clone the model response.
+  if (ML.has(req.url)) return e.respondWith(cached(RUNTIME, req));
+  if (!req.url.startsWith(self.registration.scope)) return;
+  if (req.mode === "navigate") {
+    e.respondWith(fetch(req, {cache:"no-cache"}).catch(async () =>
+      (await caches.open(CACHE)).match("./index.html")));
+  } else {
+    e.respondWith(cached(CACHE, req));
+  }
+});
