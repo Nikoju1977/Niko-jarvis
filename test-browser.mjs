@@ -78,7 +78,14 @@ if(process.env.REAL_MODEL==='1'){
   await wait('#load','Reprendre');
   assert.ok(await page.locator('#stop').isHidden());
   console.log('PASS réouverture après interruption sans arrêt', await modelState());
-  const savedProgress = await page.locator('#fileState').textContent();
+  const currentSize = () => page.evaluate(async () => {
+    const {savedBytes}=await import('./qwen-store.js?v=1.1.2');
+    return await savedBytes(navigator.storage);
+  });
+  const savedSize=await currentSize();
+  assert.ok(savedSize>0 && savedSize<397808192);
+  const savedProgress=Math.floor(savedSize/1e6)+' Mo sur 398 Mo enregistrés';
+  assert.equal(await page.locator('#fileState').textContent(),savedProgress);
   await page.locator('#otherWays summary').click();
   await page.locator('#localGguf').setInputFiles({name:'invalid.gguf',mimeType:'application/octet-stream',buffer:Buffer.from('empty')});
   await wait('#modelInfo','Taille incorrecte');
@@ -86,6 +93,7 @@ if(process.env.REAL_MODEL==='1'){
   await wait('#fileState','session temporaire');
   await ask();
   await wait('#fileState',savedProgress);
+  assert.equal(await currentSize(),savedSize);
   console.log('PASS session temporaire vérifiée, fichier partiel conservé');
   await load();
   const second=await context.newPage();
@@ -104,7 +112,7 @@ if(process.env.REAL_MODEL==='1'){
   assert.equal(await page.locator('#device').inputValue(),'minimal');
   await load();
   await ask();
-  console.log('PASS redémarrage et deuxième réponse hors ligne en mode minimal, notes préservées.');
+  console.log('PASS redémarrage et réponse hors ligne en mode minimal, notes préservées.');
   await page.locator('#otherWays summary').click();
   // Choose the already verified file as the test fixture, offline, without
   // sending its contents to Playwright or downloading a second copy.

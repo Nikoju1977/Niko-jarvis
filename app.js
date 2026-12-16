@@ -1,4 +1,4 @@
-import {MODEL,savedBytes} from "./qwen-store.js?v=1.1.2";
+import {MODEL,savedBytes,withModelLock} from "./qwen-store.js?v=1.1.2";
 const agents=[["JARVIS","assistant général"],["DEV","programmation et débogage"],["IA","intelligence artificielle"],["AUTO","automatisation"],["SCIENCE","sciences"],["CREATE","cinéma, photographie et création"],["DESIGN","UI/UX"],["BUSINESS","entrepreneuriat"],["LANG","langues"],["COM","communication"],["HUMAN","sciences humaines"],["QA","contrôle qualité"]];
 function core(){
 const ops={trim:x=>x.trim(),lower:x=>x.toLowerCase(),upper:x=>x.toUpperCase(),spaces:x=>x.replace(/\s+/g," ").trim(),reverse:x=>Array.from(x).reverse().join(""),words:x=>String(x.trim().split(/\s+/).filter(Boolean).length),sort:x=>x.trim().split(/\s+/).filter(Boolean).sort().join(" "),unique:x=>[...new Set(x.trim().split(/\s+/).filter(Boolean))].join(" "),digits:x=>x.replace(/\D/g,""),nospace:x=>x.replace(/\s/g,"")};
@@ -56,7 +56,15 @@ function controls() {
   $("progress").hidden = !pending || ready;
 }
 async function refreshFile() {
-  const size = await savedBytes(navigator.storage).catch(() => 0);
+  // The old worker may still be flushing its last blocks after a page reload.
+  const read = () => savedBytes(navigator.storage).catch(() => 0);
+  let size;
+  try {
+    await withModelLock(navigator.locks, async () => { size = await read(); }, 1500);
+  } catch {
+    // Another tab can own the model while this tab only displays its progress.
+    size = await read();
+  }
   if (worker) return;
   const full = size === MODEL.size;
   const partial = size > 0 && size < MODEL.size;
