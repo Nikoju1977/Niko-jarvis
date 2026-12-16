@@ -2,6 +2,10 @@
 
 Dans **Réglages**, choisir **Mobile** puis **Charger le moteur Qwen**. Une connexion Wi-Fi est conseillée pour la première installation. Après une interruption, le prochain chargement peut reprendre le téléchargement. Le bouton Arrêter libère le moteur. En cas de fermeture de Chrome au démarrage ou au calcul, essayer **Minimal**. Il réduit le contexte et la longueur des réponses. Le mode WebGPU reste expérimental.
 
+## Si Chrome affiche « Aïe… »
+
+Rouvrir les [réglages Qwen](https://nikoju1977.github.io/Niko-jarvis/?v=1.1.1#qwen) dans Chrome sur le même appareil. Fermer les autres onglets JARVIS, choisir le mode Minimal, puis reprendre. Après un arrêt brutal, JARVIS indique la dernière étape si Chrome a conservé la session. Si le message persiste, relever cette étape et le nombre de Mo affiché. Éviter d’effacer les données du site, qui incluent les notes et les sauvegardes locales.
+
 ## Fonctionnement local
 
 - Le fichier [Qwen2.5 0.5B Instruct GGUF Q4_K_M](https://huggingface.co/bartowski/Qwen2.5-0.5B-Instruct-GGUF/blob/main/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf) de 397 808 192 octets est téléchargé depuis Hugging Face à la demande. L’écriture se fait dans le stockage privé du navigateur (OPFS), par blocs, avec reprise HTTP si le serveur accepte Range. La taille et le SHA-256 sont vérifiés avant chaque chargement.
