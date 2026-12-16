@@ -33,8 +33,8 @@ if(process.env.REAL_MODEL==='1'){
   page.on('requestfailed',r=>console.log('Requête interrompue',r.url().split('?')[0].slice(0,135)));
   page.on('crash',()=>console.error('Chrome a fermé la page.'));
   const modelState = async (target=page) => target.locator('#modelInfo').textContent();
-  async function load() {
-    await page.locator('#load').click();
+  async function load(button='#load') {
+    if (button) await page.locator(button).click();
     await page.waitForFunction(()=>/Qwen chargé|indisponible/.test(document.querySelector('#engine').textContent),null,{timeout:480000});
     console.log('Chargement',await modelState());
     assert.match(await page.locator('#engine').textContent(),/Qwen chargé/);
@@ -78,6 +78,23 @@ if(process.env.REAL_MODEL==='1'){
   await wait('#load','Reprendre');
   assert.ok(await page.locator('#stop').isHidden());
   console.log('PASS réouverture après interruption sans arrêt', await modelState());
+  const currentSize = () => page.evaluate(async () => {
+    const {savedBytes}=await import('./qwen-store.js?v=1.1.2');
+    return await savedBytes(navigator.storage);
+  });
+  const savedSize=await currentSize();
+  assert.ok(savedSize>0 && savedSize<397808192);
+  const savedProgress=Math.floor(savedSize/1e6)+' Mo sur 398 Mo enregistrés';
+  assert.equal(await page.locator('#fileState').textContent(),savedProgress);
+  await page.locator('#otherWays summary').click();
+  await page.locator('#localGguf').setInputFiles({name:'invalid.gguf',mimeType:'application/octet-stream',buffer:Buffer.from('empty')});
+  await wait('#modelInfo','Taille incorrecte');
+  await load('#temporary');
+  await wait('#fileState','session temporaire');
+  await ask();
+  await wait('#fileState',savedProgress);
+  assert.equal(await currentSize(),savedSize);
+  console.log('PASS session temporaire vérifiée, fichier partiel conservé');
   await load();
   const second=await context.newPage();
   second.on('dialog',d=>d.accept());
@@ -95,7 +112,25 @@ if(process.env.REAL_MODEL==='1'){
   assert.equal(await page.locator('#device').inputValue(),'minimal');
   await load();
   await ask();
-  console.log('PASS redémarrage et deuxième réponse hors ligne en mode minimal, notes préservées.');
+  console.log('PASS redémarrage et réponse hors ligne en mode minimal, notes préservées.');
+  await page.locator('#otherWays summary').click();
+  // Choose the already verified file as the test fixture, offline, without
+  // sending its contents to Playwright or downloading a second copy.
+  await page.evaluate(async () => {
+    const {MODEL}=await import('./qwen-store.js?v=1.1.2');
+    const dir=await navigator.storage.getDirectory();
+    const file=await (await dir.getFileHandle(MODEL.name)).getFile();
+    const transfer=new DataTransfer();
+    transfer.items.add(file);
+    const input=document.querySelector('#localGguf');
+    input.files=transfer.files;
+    input.dispatchEvent(new Event('change'));
+  });
+  await load(null);
+  await wait('#fileState','fichier personnel');
+  await ask();
+  await wait('#counts','2 notes');
+  console.log('PASS inférence depuis un fichier GGUF ouvert hors ligne');
   assert.deepEqual(errors,[]);
 }
 }finally{await context?.close();await browser.close();await new Promise(r=>server.close(r));}

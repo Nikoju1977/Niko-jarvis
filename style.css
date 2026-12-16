@@ -8,3 +8,9 @@
 #progress{width:100%;height:12px;accent-color:var(--accent)}button:disabled,select:disabled{opacity:.6;cursor:default}
 #qwen{scroll-margin:10px}
 @media(max-width:455px){nav{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}nav button{padding:9px 2px;font-size:clamp(11px,3.38vw,15px)}h1{font-size:23px}.hero{padding:15px}main{padding:12px}}
+
+#otherWays{margin-top:12px;border-top:1px solid var(--line);font-size:14px}
+#otherWays summary{padding:13px 0;color:var(--accent);font-weight:600;cursor:pointer}
+#otherWays p{margin:0 0 12px}
+#temporary{width:100%;margin-bottom:14px}
+#localGguf{padding:8px;font-size:13px;overflow:hidden}

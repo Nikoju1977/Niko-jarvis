@@ -1,7 +1,7 @@
-const CACHE = "niko-jarvis-shell-1.1.1";
+const CACHE = "niko-jarvis-shell-1.1.2";
 const RUNTIME = "niko-jarvis-gguf-runtime-v1";
-const SHELL = ["./","./index.html","./style.css?v=1.1.1","./app.js?v=1.1.1",
-  "./model.js?v=1.1.1","./qwen-store.js?v=1.1.1","./manifest.webmanifest","./icon-192.png","./icon-512.png"];
+const SHELL = ["./","./index.html","./style.css?v=1.1.2","./app.js?v=1.1.2",
+  "./model.js?v=1.1.2","./qwen-store.js?v=1.1.2","./manifest.webmanifest","./icon-192.png","./icon-512.png"];
 const ML = new Set([
   "@wllama/wllama@4.0.0/esm/index.js",
   "@wllama/wllama@4.0.0/esm/wasm/wllama.wasm",

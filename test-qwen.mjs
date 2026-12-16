@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import {strict as assert} from 'node:assert';
 import {createHash} from 'node:crypto';
-import {MODEL,openModel,transfer,verify,withModelLock} from './qwen-store.js';
+import {MODEL,openModel,transfer,verify,withModelLock,verifyBlob,sessionFile} from './qwen-store.js';
 const noop = () => {};
 const bytes = Buffer.from('GGUF-test-modele-local');
 const spec = {url:MODEL.url, size:bytes.length, sha256:createHash('sha256').update(bytes).digest('hex')};
@@ -102,4 +102,47 @@ test('la fermeture différée du fichier ne bloque pas la reprise',async()=>{
     estimate:async()=>({usage:0,quota:100})
   },null,noop),/Stockage insuffisant/);
   assert.equal(attempts,2);
+});
+function hasher(){
+  let hash;
+  return {init(){hash=createHash('sha256')},update:b=>hash.update(b),digest:format=>hash.digest(format)};
+}
+test('stockage saturé, reprise temporaire sans modifier le début enregistré',async()=>{
+  const prefix=new Blob([bytes.subarray(0,8)]);
+  const session=await sessionFile(prefix,spec,async(url,options)=>{
+    assert.equal(options.headers.Range,'bytes=8-');
+    return new Response(bytes.subarray(8),{status:206,headers:{'Content-Range':'bytes 8-21/22'}});
+  },noop);
+  assert.equal(await verifyBlob(session,spec,hasher(),noop),session);
+  assert.equal(prefix.size,8);
+});
+test('session sur serveur sans Range et stockage privé absent',async()=>{
+  for(const prefix of [new Blob([bytes.subarray(0,3)]),undefined]){
+    const session=await sessionFile(prefix,spec,async()=>new Response(bytes),noop);
+    await verifyBlob(session,spec,hasher(),noop);
+  }
+});
+test('la copie locale complète évite toute requête de modèle',async()=>{
+  const copy=new Blob([bytes]);
+  const session=await sessionFile(copy,spec,()=>assert.fail('modèle déjà présent'),noop);
+  assert.equal(session,copy);
+});
+test('fichier local incorrect refusé sans modification',async()=>{
+  const copy=new Blob([Buffer.alloc(spec.size)]);
+  await assert.rejects(verifyBlob(copy,spec,hasher(),noop),/Empreinte incorrecte/);
+  assert.equal(copy.size,spec.size);
+  await assert.rejects(verifyBlob(new Blob(),spec,hasher(),noop),/Taille incorrecte/);
+});
+test('la lecture d’un fichier local respecte la limite de 1 Mio par bloc',async()=>{
+  const data=Buffer.alloc(3*1024*1024+1024,65);
+  const local={size:data.length,sha256:createHash('sha256').update(data).digest('hex')};
+  let blocks=0;
+  const file={size:data.length,slice(a,b){blocks++; assert.ok(b-a<=1024*1024);return new Blob([data.subarray(a,b)])}};
+  await verifyBlob(file,local,hasher(),noop);
+  assert.equal(blocks,4);
+});
+test('session temporaire tronquée ou trop grande refusée',async()=>{
+  for(const value of [bytes.subarray(0,10),Buffer.concat([bytes,bytes])]){
+    await assert.rejects(sessionFile(null,spec,async()=>new Response(value),noop));
+  }
 });
