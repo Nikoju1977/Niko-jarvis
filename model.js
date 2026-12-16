@@ -1,4 +1,101 @@
-(function model(){
-let pipe=null,loading=false;
-self.onmessage=async e=>{const m=e.data;try{if(m.type==="load"){if(loading)throw Error("Chargement déjà en cours");if(pipe){postMessage({type:"ready"});return;}loading=true;try{const {pipeline,env}=await import("https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1");env.allowLocalModels=false;env.useBrowserCache=true;if(env.backends?.onnx?.wasm){env.backends.onnx.wasm.numThreads=1;env.backends.onnx.wasm.proxy=false;}pipe=await pipeline("text-generation","onnx-community/Qwen2.5-0.5B-Instruct",{device:m.device==="webgpu"?"webgpu":"wasm",dtype:"q4",progress_callback:p=>postMessage({type:"progress",text:[p.status,p.file,p.progress==null?"":Math.round(p.progress)+" %"].filter(Boolean).join(" · ")})});postMessage({type:"ready"});}finally{loading=false;}}else if(m.type==="generate"){if(!pipe)throw Error("Modèle absent");const result=await pipe(m.messages,{max_new_tokens:160,do_sample:false,return_full_text:false});let t=result?.[0]?.generated_text;if(Array.isArray(t))t=t.at(-1)?.content;if(typeof t!=="string"||!t.trim())throw Error("Réponse vide");postMessage({type:"answer",text:t});}}catch(err){postMessage({type:"error",text:String(err.message||err)});}};
-})();
+import { LOCK, MODEL, openModel } from "./qwen-store.js?v=1.1.0";
+
+const CDN = "https://cdn.jsdelivr.net/npm/";
+const LLAMA = CDN + "@wllama/wllama@4.0.0/esm/";
+const SHA = CDN + "hash-wasm@4.12.0/dist/index.esm.js";
+let runtime = null;
+let phase = "", lastReport = 0, running = false, ctx = 1024;
+function progress(label, bytes) {
+  const now = performance.now();
+  if (label === phase && now - lastReport < 250 && bytes !== MODEL.size) return;
+  lastReport = now;
+  phase = label;
+  postMessage({type: "progress", text: label, bytes, total: MODEL.size});
+}
+
+function failure(e) {
+  const detail = String(e?.message || e).replace(/https?:\/\/\S+/g, "").slice(0,200);
+  let text = detail;
+  if (e?.name === "QuotaExceededError") text = "Stockage plein. Libère de la place puis reprends le téléchargement.";
+  else if (e?.name === "NoModificationAllowedError") text = "Le fichier est encore ouvert. Ferme l’autre onglet JARVIS et réessaie.";
+  else if (/out of memory|allocat|memory access|bad.alloc/i.test(detail)) text = "Mémoire vive insuffisante. Ferme les autres applis et choisis le mode minimal.";
+  else if (/failed to fetch|network|importing a module|load failed|networkerror/i.test(detail)) text = "Connexion interrompue. Vérifie le Wi-Fi et relance Qwen pour reprendre.";
+  else if (/context (size|length)|exceed.*context|too many tokens/i.test(detail)) text = "Question trop longue pour ce mode. Raccourcis-la.";
+  else if (/WebAssembly|SIMD|CompileError/.test(detail)) text = "Ce moteur nécessite une version récente de Chrome avec WebAssembly.";
+  postMessage({type: "error", text: phase + " — " + text, recoverable: !!e?.keepLoaded});
+}
+
+async function start(device) {
+  if (device === "webgpu" && !navigator.gpu) throw Error("WebGPU est indisponible. Choisis Mobile.");
+  progress("Préparation du moteur");
+  const {Wllama} = await import(LLAMA + "index.js");
+  const {createSHA256} = await import(SHA);
+  const engine = new Wllama({default: LLAMA + "wasm/wllama.wasm"}, {
+    suppressNativeLog: true,
+    logger: {
+      log() {}, debug() {}, warn() {},
+      error(event) { if (event instanceof ErrorEvent) failure(Error(event.message || "Erreur du moteur de calcul.")); }
+    }
+  });
+  const gpu = device === "webgpu";
+  const minimal = device === "minimal";
+  ctx = minimal ? 512 : 1024;
+  progress("Ouverture du stockage");
+  const file = await openModel(navigator.storage, await createSHA256(), progress);
+  // Pass the disk-backed File itself. Never materialize the GGUF as one JS buffer.
+  progress("Démarrage de Qwen");
+  await engine.loadModel([file], {
+    n_threads: 1, n_parallel: 1, rpc_workers: 0, n_ctx: ctx,
+    n_batch: minimal ? 8 : 32, n_ubatch: minimal ? 8 : 16,
+    n_gpu_layers: gpu ? 4 : 0, warmup: false, ctx_shift: false
+  });
+  runtime = engine;
+  postMessage({type:"ready"});
+}
+
+async function generate(messages) {
+  progress("Préparation de la réponse");
+  const limit = ctx === 512 ? 80 : 160;
+  const count = async () => (await runtime.tokenize(messages.map(m => m.content).join("\n"))).length;
+  // Drop retrieved excerpts first. Never silently cut the user's own question.
+  if (await count() > ctx - limit - 48 && messages[0].role === "system") {
+    messages[0].content = messages[0].content.split("\n")[0];
+  }
+  if (await count() > ctx - limit - 48) {
+    throw Object.assign(Error("Question trop longue pour ce mode. Raccourcis-la ou passe en mode Mobile."), {keepLoaded:true});
+  }
+  progress("Calcul local");
+  const stream = await runtime.createChatCompletion({
+    messages, stream: true, temperature: 0, max_tokens: limit
+  });
+  let text = "";
+  for await (const chunk of stream) {
+    const piece = chunk.choices?.[0]?.delta?.content;
+    if (piece) {
+      text += piece;
+      postMessage({type:"partial", text});
+    }
+  }
+  if (!text.trim()) throw Object.assign(Error("Réponse vide. Reformule la demande."), {keepLoaded:true});
+  postMessage({type:"answer", text:text.trim()});
+}
+
+self.onmessage = async ({data}) => {
+  try {
+    if (data.type === "load") {
+      if (running) throw Error("Moteur déjà actif.");
+      running = true;
+      progress("Vérification de la disponibilité");
+      if (!navigator.locks?.request) throw Error("Ouvre JARVIS dans une version récente de Chrome.");
+      // Retain one lock for the worker lifetime, including generation. Termination releases it.
+      await navigator.locks.request(LOCK, {ifAvailable:true}, async lock => {
+        if (!lock) throw Error("Qwen est déjà ouvert. Arrête-le dans l’autre onglet JARVIS.");
+        await start(data.device);
+        await new Promise(() => {});
+      });
+    } else if (data.type === "generate") {
+      if (!runtime) throw Error("Qwen est arrêté.");
+      await generate(data.messages);
+    }
+  } catch (e) { failure(e); }
+};

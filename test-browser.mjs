@@ -1,3 +1,4 @@
+import './test-qwen.mjs';
 import { chromium } from 'playwright';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -25,5 +26,63 @@ await page.locator('[data-tab=settings]').click();const dl=page.waitForEvent('do
 await page.locator('#reset').click();await wait('#counts','0 notes');await page.locator('#restore').setInputFiles(saved);await wait('#counts','2 notes');
 await page.reload();await wait('#counts','7/7 skills');await wait('#offline','Interface hors ligne prête');await context.setOffline(true);await page.reload();await wait('#counts','7/7 skills');await page.locator('[data-tab=learning]').click();await page.locator('#skillSelect').selectOption('Inverser');await page.locator('#skillInput').fill('abc');await page.locator('#runSkill').click();await wait('#skillOutput','cba');await context.setOffline(false);
 assert.deepEqual(errors,[]);console.log('PASS navigateur mobile simulé : interface, 12 agents, import, recherche, correction, 7 skills, examen, sauvegarde/restauration, redémarrage, hors ligne.');
-if(process.env.REAL_MODEL==='1'){await page.locator('[data-tab=settings]').click();await page.locator('#load').click();await wait('#engine','Qwen chargé',900000);await page.locator('[data-tab=chat]').click();await page.locator('#question').fill('Réponds uniquement par le mot BONJOUR.');await page.locator('#send').click();await wait('#engine','réponse locale reçue',240000);const answer=await page.locator('#answer').textContent();assert.ok(answer.trim().length>0);console.log('PASS inférence Qwen ONNX WASM réelle : '+answer.slice(0,200));await page.locator('[data-tab=settings]').click();await page.locator('#stop').click();await wait('#engine','Moteur arrêté');}
+if(process.env.REAL_MODEL==='1'){
+  page.on('console',m=>{ if(m.type()==='error') console.log('Console',m.text().slice(0,200)) });
+  page.on('requestfailed',r=>console.log('Requête interrompue',r.url().split('?')[0].slice(0,135)));
+  page.on('crash',()=>console.error('Chrome a fermé la page.'));
+  const modelState = async (target=page) => target.locator('#modelInfo').textContent();
+  async function load() {
+    await page.locator('#load').click();
+    await page.waitForFunction(()=>/chargé|indisponible/.test(document.querySelector('#engine').textContent),null,{timeout:480000});
+    console.log('Chargement',await modelState());
+    assert.match(await page.locator('#engine').textContent(),/Qwen chargé/);
+  }
+  async function ask() {
+    await page.locator('[data-tab=chat]').click();
+    await page.locator('#question').fill('Réponds uniquement par le mot BONJOUR.');
+    const n=await page.locator('#history article').count();
+    await page.locator('#send').click();
+    await page.waitForFunction(n=>document.querySelectorAll('#history article').length>n ||
+        document.querySelector('#status').textContent.includes('Erreur'),n,{timeout:240000});
+    assert.match(await page.locator('#engine').textContent(),/réponse locale reçue/);
+    const answer=await page.locator('#answer').textContent();
+    assert.ok(answer.trim().length>0);
+    console.log('PASS inférence Qwen GGUF réelle',answer.slice(0,110));
+    await page.locator('[data-tab=settings]').click();
+    await page.locator('#stop').click();
+    await wait('#engine','Moteur arrêté');
+  }
+  await page.locator('[data-tab=settings]').click();
+  assert.equal(await page.locator('#device').inputValue(),'wasm');
+  await page.locator('#load').click();
+  await page.waitForFunction(()=>document.querySelector('#progress').value>1 ||
+    document.querySelector('#engine').textContent.includes('indisponible'),null,{timeout:120000});
+  console.log('Avant interruption',await modelState());
+  assert.ok(await page.locator('#stop').isVisible());
+  await page.locator('#stop').click();
+  await wait('#engine','Moteur arrêté');
+  await wait('#load','Reprendre');
+  await page.reload();
+  await page.locator('[data-tab=settings]').click();
+  await wait('#load','Reprendre');
+  console.log('PASS interruption et réouverture',await page.locator('#fileState').textContent());
+  await load();
+  const second=await context.newPage();
+  second.on('dialog',d=>d.accept());
+  await second.goto(url+'#qwen');
+  await second.locator('#load').click();
+  await second.locator('#modelInfo').filter({hasText:'autre onglet'}).waitFor({timeout:20000});
+  await second.close();
+  console.log('PASS un seul moteur entre deux onglets');
+  await ask();
+  await context.setOffline(true);
+  await page.reload();
+  await wait('#counts','7/7 skills');
+  await page.locator('[data-tab=settings]').click();
+  await page.locator('#device').selectOption('minimal');
+  await load();
+  await ask();
+  console.log('PASS redémarrage et deuxième réponse hors ligne en mode minimal, notes préservées.');
+  assert.deepEqual(errors,[]);
+}
 }finally{await context?.close();await browser.close();await new Promise(r=>server.close(r));}
