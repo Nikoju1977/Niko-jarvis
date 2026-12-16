@@ -1,4 +1,4 @@
-# NIKO JARVIS PWA 1.1.0
+# NIKO JARVIS PWA 1.1.1
 
 Dans **Réglages**, choisir **Mobile** puis **Charger le moteur Qwen**. Une connexion Wi-Fi est conseillée pour la première installation. Après une interruption, le prochain chargement peut reprendre le téléchargement. Le bouton Arrêter libère le moteur. En cas de fermeture de Chrome au démarrage ou au calcul, essayer **Minimal**. Il réduit le contexte et la longueur des réponses. Le mode WebGPU reste expérimental.
 

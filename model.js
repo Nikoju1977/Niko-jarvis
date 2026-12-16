@@ -1,4 +1,4 @@
-import { LOCK, MODEL, openModel } from "./qwen-store.js?v=1.1.0";
+import { MODEL, openModel, withModelLock } from "./qwen-store.js?v=1.1.1";
 
 const CDN = "https://cdn.jsdelivr.net/npm/";
 const LLAMA = CDN + "@wllama/wllama@4.0.0/esm/";
@@ -88,8 +88,7 @@ self.onmessage = async ({data}) => {
       progress("Vérification de la disponibilité");
       if (!navigator.locks?.request) throw Error("Ouvre JARVIS dans une version récente de Chrome.");
       // Retain one lock for the worker lifetime, including generation. Termination releases it.
-      await navigator.locks.request(LOCK, {ifAvailable:true}, async lock => {
-        if (!lock) throw Error("Qwen est déjà ouvert. Arrête-le dans l’autre onglet JARVIS.");
+      await withModelLock(navigator.locks, async () => {
         await start(data.device);
         await new Promise(() => {});
       });
