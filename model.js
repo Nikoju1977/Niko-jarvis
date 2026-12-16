@@ -1,9 +1,10 @@
-import { MODEL, openModel, withModelLock } from "./qwen-store.js?v=1.1.1";
+import { MODEL, openModel, openSession, verifyBlob, withModelLock } from "./qwen-store.js?v=1.1.2";
 
 const CDN = "https://cdn.jsdelivr.net/npm/";
 const LLAMA = CDN + "@wllama/wllama@4.0.0/esm/";
 const SHA = CDN + "hash-wasm@4.12.0/dist/index.esm.js";
 let runtime = null;
+let source = "install";
 let phase = "", lastReport = 0, running = false, ctx = 1024;
 function progress(label, bytes) {
   const now = performance.now();
@@ -16,16 +17,18 @@ function progress(label, bytes) {
 function failure(e) {
   const detail = String(e?.message || e).replace(/https?:\/\/\S+/g, "").slice(0,200);
   let text = detail;
-  if (e?.name === "QuotaExceededError") text = "Stockage plein. Libère de la place puis reprends le téléchargement.";
+  const storageProblem = e?.name === "QuotaExceededError" || /stockage|installation par blocs/i.test(detail);
+  if (storageProblem && source === "install") text = "Chrome ne peut pas enregistrer Qwen. Choisis « Utiliser sans installer » ou ouvre le fichier GGUF.";
+  else if (e?.name === "QuotaExceededError") text = "Espace insuffisant. Ouvre le fichier GGUF depuis tes téléchargements.";
   else if (e?.name === "NoModificationAllowedError") text = "Le fichier est encore ouvert. Ferme l’autre onglet JARVIS et réessaie.";
   else if (/out of memory|allocat|memory access|bad.alloc/i.test(detail)) text = "Mémoire vive insuffisante. Ferme les autres applis et choisis le mode minimal.";
   else if (/failed to fetch|network|importing a module|load failed|networkerror/i.test(detail)) text = "Connexion interrompue. Vérifie le Wi-Fi et relance Qwen pour reprendre.";
   else if (/context (size|length)|exceed.*context|too many tokens/i.test(detail)) text = "Question trop longue pour ce mode. Raccourcis-la.";
   else if (/WebAssembly|SIMD|CompileError/.test(detail)) text = "Ce moteur nécessite une version récente de Chrome avec WebAssembly.";
-  postMessage({type: "error", text: phase + " — " + text, recoverable: !!e?.keepLoaded});
+  postMessage({type: "error", text: phase + " — " + text, recoverable: !!e?.keepLoaded, storageProblem});
 }
 
-async function start(device) {
+async function start(device, localFile) {
   if (device === "webgpu" && !navigator.gpu) throw Error("WebGPU est indisponible. Choisis Mobile.");
   progress("Préparation du moteur");
   const {Wllama} = await import(LLAMA + "index.js");
@@ -40,9 +43,12 @@ async function start(device) {
   const gpu = device === "webgpu";
   const minimal = device === "minimal";
   ctx = minimal ? 512 : 1024;
-  progress("Ouverture du stockage");
-  const file = await openModel(navigator.storage, await createSHA256(), progress);
-  // Pass the disk-backed File itself. Never materialize the GGUF as one JS buffer.
+  progress(source === "file" ? "Ouverture du fichier" : "Ouverture du stockage");
+  const hash = await createSHA256();
+  const file = source === "file" ? await verifyBlob(localFile, MODEL, hash, progress) :
+    source === "session" ? await openSession(navigator.storage, hash, progress) :
+    await openModel(navigator.storage, hash, progress);
+  // Never materialize the GGUF as one JavaScript ArrayBuffer.
   progress("Démarrage de Qwen");
   await engine.loadModel([file], {
     n_threads: 1, n_parallel: 1, rpc_workers: 0, n_ctx: ctx,
@@ -50,7 +56,7 @@ async function start(device) {
     n_gpu_layers: gpu ? 4 : 0, warmup: false, ctx_shift: false
   });
   runtime = engine;
-  postMessage({type:"ready"});
+  postMessage({type:"ready",source});
 }
 
 async function generate(messages) {
@@ -85,11 +91,12 @@ self.onmessage = async ({data}) => {
     if (data.type === "load") {
       if (running) throw Error("Moteur déjà actif.");
       running = true;
+      source = data.source || "install";
       progress("Vérification de la disponibilité");
       if (!navigator.locks?.request) throw Error("Ouvre JARVIS dans une version récente de Chrome.");
       // Retain one lock for the worker lifetime, including generation. Termination releases it.
       await withModelLock(navigator.locks, async () => {
-        await start(data.device);
+        await start(data.device, data.localFile);
         await new Promise(() => {});
       });
     } else if (data.type === "generate") {

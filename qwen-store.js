@@ -45,14 +45,7 @@ async function openExclusive(entry) {
   }
 }
 
-// Each write is bounded. An interrupted worker leaves only the received prefix on disk.
-export async function transfer(file, model, request, report) {
-  let offset = file.getSize();
-  if (offset > model.size) {
-    file.truncate(0);
-    offset = 0;
-  }
-  if (offset === model.size) return;
+async function download(model, offset, request) {
   const options = { cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer" };
   const response = await request(model.url, {
     ...options, headers: offset ? { Range: "bytes=" + offset + "-" } : {}
@@ -70,8 +63,84 @@ export async function transfer(file, model, request, report) {
     if (response.headers.get("content-type")?.includes("text/html")) {
       throw Error("Le téléchargement a renvoyé une page web. Vérifie le réseau.");
     }
+    return {reader, status:response.status};
+  } catch (e) {
+    await reader?.cancel().catch(() => {});
+    throw e;
+  }
+}
+
+// Verify a user-selected file or a transient Blob in bounded blocks.
+// This path is read-only. Only the dedicated OPFS file may ever be truncated.
+export async function verifyBlob(file, model, hash, report) {
+  if (file.size !== model.size) throw Error("Taille incorrecte. Choisis le fichier Qwen GGUF de 398 Mo proposé ici.");
+  hash.init();
+  for (let at = 0; at < file.size; at += MiB) {
+    const end = Math.min(file.size, at + MiB);
+    hash.update(new Uint8Array(await file.slice(at,end).arrayBuffer()));
+    report("Vérification SHA-256",end);
+  }
+  if (hash.digest("hex") !== model.sha256) {
+    throw Error("Empreinte incorrecte. Choisis le fichier Qwen proposé ici.");
+  }
+  return file;
+}
+
+// For browsers that cannot store the model persistently. Only on explicit
+// request. Keep the existing File as a prefix and stream the tail to Blob storage.
+export async function sessionFile(prefix, model, request, report) {
+  if (prefix?.size === model.size) return prefix;
+  if (!prefix || prefix.size >= model.size) prefix = new Blob();
+  const {reader,status} = await download(model, prefix.size, request);
+  if (status === 200) prefix = new Blob();
+  let at = prefix.size;
+  report("Chargement temporaire",at);
+  const stream = new ReadableStream({
+    async pull(controller) {
+      try {
+        const {done,value} = await reader.read();
+        if (done) {
+          if (at !== model.size) throw Error("Téléchargement incomplet. Vérifie le Wi-Fi et réessaie.");
+          controller.close();
+          return;
+        }
+        at += value.byteLength;
+        if (at > model.size) throw Error("Taille du modèle inattendue.");
+        report("Chargement temporaire",at);
+        controller.enqueue(value);
+      } catch (e) {
+        controller.error(e);
+        await reader.cancel().catch(()=>{});
+      }
+    },
+    cancel:reason => reader.cancel(reason)
+  });
+  const tail = await new Response(stream).blob();
+  return prefix.size ? new Blob([prefix,tail]) : tail;
+}
+
+export async function openSession(storage, hash, report) {
+  let prefix;
+  try {
+    const dir = await storage.getDirectory();
+    prefix = await (await dir.getFileHandle(MODEL.name)).getFile();
+  } catch { /* the browser can refuse all persistent storage */ }
+  const file = await sessionFile(prefix,MODEL,fetch,report);
+  return verifyBlob(file,MODEL,hash,report);
+}
+
+// Each write is bounded. An interrupted worker leaves only the received prefix on disk.
+export async function transfer(file, model, request, report) {
+  let offset = file.getSize();
+  if (offset > model.size) {
+    file.truncate(0);
+    offset = 0;
+  }
+  if (offset === model.size) return;
+  const {reader, status} = await download(model, offset, request);
+  try {
     // Some CDNs ignore Range. Never append a full 200 response to a partial file.
-    if (offset && response.status === 200) {
+    if (offset && status === 200) {
       file.truncate(0);
       offset = 0;
       report("Le serveur reprend depuis le début", 0);
