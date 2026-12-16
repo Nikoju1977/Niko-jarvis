@@ -1,0 +1,75 @@
+name: Qwen on Android 13
+on:
+  push:
+    branches: [fix/qwen-android]
+    paths:
+      - '.github/workflows/qwen-android-13.yml'
+      - 'android-ci/**'
+      - '*.js'
+      - '*.html'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  emulator:
+    if: github.repository == 'Nikoju1977/Niko-jarvis' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check test and install Android 13 system image
+        run: |
+          set -euo pipefail
+          node --check android-ci/qwen.mjs
+          node --version
+          test -c /dev/kvm
+          if [[ ! -w /dev/kvm ]]; then
+            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          fi
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          sdkmanager --install 'emulator' 'platform-tools' 'system-images;android-33;google_apis;x86_64' </dev/null > "$RUNNER_TEMP/sdk.log" || { tail -c 1000 "$RUNNER_TEMP/sdk.log"; exit 1; }
+          emulator -accel-check
+          echo no | avdmanager create avd --name Jarvis13 --package 'system-images;android-33;google_apis;x86_64' --device pixel_5
+          npm install --ignore-scripts --no-save --no-audit --no-fund playwright@1.51.1
+      - name: Launch virtual phone with 4 GiB RAM and inspect stock Chrome
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          adb start-server
+          emulator -avd Jarvis13 -memory 4096 -cores 2 -partition-size 6144 -no-boot-anim -no-window -no-snapshot -no-audio -gpu swiftshader_indirect -camera-back none -camera-front none -no-metrics > "$RUNNER_TEMP/avd.log" 2>&1 &
+          pid=$!
+          for i in {1..100}; do
+            kill -0 "$pid" || { tail -50 "$RUNNER_TEMP/avd.log"; exit 1; }
+            [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]] && break
+            sleep 2
+          done
+          [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
+          adb shell input keyevent 82
+          adb shell getprop ro.build.version.release
+          adb shell getprop ro.product.cpu.abi
+          adb shell head -n 2 /proc/meminfo
+          adb shell df -h /data
+          adb shell pm list packages | grep -E 'chrome|webview|browser'
+          adb shell dumpsys package com.android.chrome | grep -m 1 versionName || true
+          adb reverse tcp:8765 tcp:8765
+      - name: Install Qwen, resume and generate twice including offline
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          python3 -m http.server 8765 --bind 127.0.0.1 > "$RUNNER_TEMP/pwa.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          node android-ci/qwen.mjs
+      - name: Read emulator failure diagnostics
+        if: failure()
+        run: |
+          tail -c 1200 "$RUNNER_TEMP/sdk.log" || true
+          tail -25 "$RUNNER_TEMP/avd.log" || true
+          adb shell dumpsys activity activities | grep -m 3 -E 'ResumedActivity|topResumedActivity' || true
+          adb logcat -d | grep -iE 'lowmemory|out of memory|fatal signal|crashpad|Cannot allocate|AndroidRuntime.*FATAL' | tail -n 30 || true
+      - name: Stop virtual phone
+        if: always()
+        run: adb emu kill || true
