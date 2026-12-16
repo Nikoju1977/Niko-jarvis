@@ -24,6 +24,12 @@ jobs:
           set -euo pipefail
           node --check android-ci/qwen.mjs
           node --version
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          mkdir -p "$HOME/.android/avd"
+          echo "ANDROID_USER_HOME=$HOME/.android" >> "$GITHUB_ENV"
+          echo "ANDROID_AVD_HOME=$HOME/.android/avd" >> "$GITHUB_ENV"
           test -c /dev/kvm
           if [[ ! -w /dev/kvm ]]; then
             sudo setfacl -m "u:$(id -un):rw" /dev/kvm
@@ -38,7 +44,13 @@ jobs:
           df -h .
           sdkmanager --install 'emulator' 'platform-tools' 'system-images;android-35;google_apis;x86_64' </dev/null > "$RUNNER_TEMP/sdk.log" || { tail -c 1000 "$RUNNER_TEMP/sdk.log"; exit 1; }
           emulator -accel-check
-          echo no | avdmanager create avd --name Jarvis15 --package 'system-images;android-35;google_apis;x86_64' --device pixel_5
+          echo no | avdmanager create avd --name Jarvis15 --package 'system-images;android-35;google_apis;x86_64' --device pixel_5 -p "$ANDROID_AVD_HOME/Jarvis15.avd"
+          if ! test -f "$ANDROID_AVD_HOME/Jarvis15.ini"; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s/Jarvis15.avd\ntarget=android-35\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/Jarvis15.ini"
+          fi
+          test -f "$ANDROID_AVD_HOME/Jarvis15.avd/config.ini"
+          emulator -list-avds | grep -Fx Jarvis15
+          adb version
       - name: Launch virtual phone with 4 GiB RAM and inspect stock Chrome
         timeout-minutes: 5
         run: |
