@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import {strict as assert} from 'node:assert';
 import {createHash} from 'node:crypto';
-import {MODEL,openModel,transfer,verify} from './qwen-store.js';
+import {MODEL,openModel,transfer,verify,withModelLock} from './qwen-store.js';
 const noop = () => {};
 const bytes = Buffer.from('GGUF-test-modele-local');
 const spec = {url:MODEL.url, size:bytes.length, sha256:createHash('sha256').update(bytes).digest('hex')};
@@ -72,4 +72,34 @@ test('espace insuffisant avant transfert et fermeture du fichier',async()=>{
 });
 test('refus du stockage privé absent sans chargement massif',async()=>{
   await assert.rejects(openModel({},null,noop),/Stockage privé/);
+});
+test('la reprise attend la libération du moteur précédent',async()=>{
+  let started=0;
+  await withModelLock({async request(key, options, take) {
+    assert.equal(key,'niko-jarvis-qwen');
+    assert.ok(options.signal instanceof AbortSignal);
+    assert.equal(options.ifAvailable,undefined);
+    await new Promise(r=>setTimeout(r,20));
+    assert.equal(started,0);
+    await take();
+    assert.equal(options.signal.aborted,false);
+  }},async()=>{started++;});
+  assert.equal(started,1);
+});
+test('un autre onglet actif ne peut pas lancer un second moteur',async()=>{
+  await assert.rejects(withModelLock({request:(_, {signal})=>new Promise((resolve,reject)=>{
+    signal.addEventListener('abort',()=>reject(signal.reason));
+  })},()=>assert.fail('second moteur démarré'),20),/autre onglet/);
+});
+test('la fermeture différée du fichier ne bloque pas la reprise',async()=>{
+  let attempts=0;
+  const entry={async createSyncAccessHandle(){
+    if(++attempts === 1) throw new DOMException('Encore actif','NoModificationAllowedError');
+    return {...file(),close:noop};
+  }};
+  await assert.rejects(openModel({
+    getDirectory:async()=>({getFileHandle:async()=>entry}),
+    estimate:async()=>({usage:0,quota:100})
+  },null,noop),/Stockage insuffisant/);
+  assert.equal(attempts,2);
 });

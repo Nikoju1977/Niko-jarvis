@@ -26,6 +26,9 @@ await page.locator('#reset').click();await wait('#counts','0 notes');await page.
 await page.reload();await wait('#counts','7/7 skills');await wait('#offline','Interface hors ligne prête');await context.setOffline(true);await page.reload();await wait('#counts','7/7 skills');await page.locator('[data-tab=learning]').click();await page.locator('#skillSelect').selectOption('Inverser');await page.locator('#skillInput').fill('abc');await page.locator('#runSkill').click();await wait('#skillOutput','cba');await context.setOffline(false);
 assert.deepEqual(errors,[]);console.log('PASS navigateur mobile simulé : interface, 12 agents, import, recherche, correction, 7 skills, examen, sauvegarde/restauration, redémarrage, hors ligne.');
 if(process.env.REAL_MODEL==='1'){
+  context.on('response', r => {
+    if(r.status() === 206) console.log('Reprise HTTP 206', r.headers()['content-range'] || 'plage partielle');
+  });
   page.on('console',m=>{ if(m.type()==='error') console.log('Console',m.text().slice(0,200)) });
   page.on('requestfailed',r=>console.log('Requête interrompue',r.url().split('?')[0].slice(0,135)));
   page.on('crash',()=>console.error('Chrome a fermé la page.'));
@@ -65,6 +68,16 @@ if(process.env.REAL_MODEL==='1'){
   await page.locator('[data-tab=settings]').click();
   await wait('#load','Reprendre');
   console.log('PASS interruption et réouverture',await page.locator('#fileState').textContent());
+  // Reload in mid-transfer, without clicking Stop. No engine should restart by itself.
+  await page.locator('#load').click();
+  await page.waitForFunction(()=>document.querySelector('#progress').value>0 ||
+    document.querySelector('#engine').textContent.includes('indisponible'),null,{timeout:60000});
+  assert.ok(await page.locator('#stop').isVisible(),await modelState());
+  await page.reload();
+  await wait('#modelInfo','Étape interrompue');
+  await wait('#load','Reprendre');
+  assert.ok(await page.locator('#stop').isHidden());
+  console.log('PASS réouverture après interruption sans arrêt', await modelState());
   await load();
   const second=await context.newPage();
   second.on('dialog',d=>d.accept());
@@ -75,10 +88,11 @@ if(process.env.REAL_MODEL==='1'){
   console.log('PASS un seul moteur entre deux onglets');
   await ask();
   await context.setOffline(true);
+  await page.evaluate(()=>sessionStorage.setItem('niko-jarvis-pwa-v1-qwen-stage','Démarrage de Qwen'));
   await page.reload();
   await wait('#counts','7/7 skills');
   await page.locator('[data-tab=settings]').click();
-  await page.locator('#device').selectOption('minimal');
+  assert.equal(await page.locator('#device').inputValue(),'minimal');
   await load();
   await ask();
   console.log('PASS redémarrage et deuxième réponse hors ligne en mode minimal, notes préservées.');

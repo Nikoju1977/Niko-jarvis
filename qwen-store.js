@@ -19,6 +19,32 @@ export async function savedBytes(storage) {
   }
 }
 
+// A terminated worker can retain its lock briefly. Queue behind it, without
+// starting another model or silently waiting forever for a second tab.
+export async function withModelLock(locks, run, waitMs = 3500) {
+  const request = new AbortController();
+  const timer = setTimeout(() => request.abort(), waitMs);
+  try {
+    await locks.request(LOCK, {signal:request.signal}, async () => {
+      clearTimeout(timer);
+      await run();
+    });
+  } catch (e) {
+    if (request.signal.aborted) throw Error("Qwen est déjà ouvert. Arrête-le dans l’autre onglet JARVIS.");
+    throw e;
+  } finally { clearTimeout(timer); }
+}
+
+async function openExclusive(entry) {
+  for (let attempt = 0;; attempt++) {
+    try { return await entry.createSyncAccessHandle(); }
+    catch (e) {
+      if (e.name !== "NoModificationAllowedError" || attempt >= 5) throw e;
+      await new Promise(resolve => setTimeout(resolve, 75 * 2 ** attempt));
+    }
+  }
+}
+
 // Each write is bounded. An interrupted worker leaves only the received prefix on disk.
 export async function transfer(file, model, request, report) {
   let offset = file.getSize();
@@ -103,7 +129,7 @@ export async function openModel(storage, hash, report) {
   const entry = await dir.getFileHandle(MODEL.name, {create: true});
   if (!entry.createSyncAccessHandle) throw Error("Ce navigateur ne permet pas l’installation par blocs. Mets Chrome à jour.");
   const estimate = await storage.estimate?.().catch(() => null);
-  const handle = await entry.createSyncAccessHandle();
+  const handle = await openExclusive(entry);
   try {
     const size = handle.getSize();
     const missing = MODEL.size - (size <= MODEL.size ? size : 0);

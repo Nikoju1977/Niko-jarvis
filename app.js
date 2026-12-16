@@ -1,4 +1,4 @@
-import {MODEL,savedBytes} from "./qwen-store.js?v=1.1.0";
+import {MODEL,savedBytes} from "./qwen-store.js?v=1.1.1";
 const agents=[["JARVIS","assistant général"],["DEV","programmation et débogage"],["IA","intelligence artificielle"],["AUTO","automatisation"],["SCIENCE","sciences"],["CREATE","cinéma, photographie et création"],["DESIGN","UI/UX"],["BUSINESS","entrepreneuriat"],["LANG","langues"],["COM","communication"],["HUMAN","sciences humaines"],["QA","contrôle qualité"]];
 function core(){
 const ops={trim:x=>x.trim(),lower:x=>x.toLowerCase(),upper:x=>x.toUpperCase(),spaces:x=>x.replace(/\s+/g," ").trim(),reverse:x=>Array.from(x).reverse().join(""),words:x=>String(x.trim().split(/\s+/).filter(Boolean).length),sort:x=>x.trim().split(/\s+/).filter(Boolean).sort().join(" "),unique:x=>[...new Set(x.trim().split(/\s+/).filter(Boolean))].join(" "),digits:x=>x.replace(/\D/g,""),nospace:x=>x.replace(/\s/g,"")};
@@ -94,7 +94,7 @@ function watchdog(ms) {
 }
 function startWorker() {
   if (worker) return;
-  const active = new Worker("./model.js?v=1.1.0",{type:"module"});
+  const active = new Worker("./model.js?v=1.1.1",{type:"module"});
   worker = active;
   active.onmessage = ({data:m}) => {
     if (worker !== active) return;
