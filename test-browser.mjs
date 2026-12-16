@@ -1,4 +1,3 @@
-import './test-qwen.mjs';
 import { chromium } from 'playwright';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -33,7 +32,7 @@ if(process.env.REAL_MODEL==='1'){
   const modelState = async (target=page) => target.locator('#modelInfo').textContent();
   async function load() {
     await page.locator('#load').click();
-    await page.waitForFunction(()=>/chargé|indisponible/.test(document.querySelector('#engine').textContent),null,{timeout:480000});
+    await page.waitForFunction(()=>/Qwen chargé|indisponible/.test(document.querySelector('#engine').textContent),null,{timeout:480000});
     console.log('Chargement',await modelState());
     assert.match(await page.locator('#engine').textContent(),/Qwen chargé/);
   }

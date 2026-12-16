@@ -29,10 +29,21 @@ jobs:
           node --check app.js
           node --check model.js
           node --check sw.js
+          node --check qwen-store.js
           node test-core.mjs
+          node --test test-qwen.mjs
       - name: Prepare real Chromium
         run: |
           npm install --no-save playwright@1.51.1
           npx playwright install --with-deps chromium
       - name: Functional tests and local inference
-        run: node test-browser.mjs
+        run: /usr/bin/time -f 'Nouveau pic RSS %M KiB' node test-browser.mjs
+      - name: Checkout the initial PWA to measure it on the same runner
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: de117f96a6299af1f945e9e249531627a1c92979
+          path: comparison
+      - name: Run the initial browser workload for comparison
+        working-directory: comparison
+        run: /usr/bin/time -f 'Ancien pic RSS %M KiB' node test-browser.mjs
