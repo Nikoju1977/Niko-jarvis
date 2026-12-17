@@ -24,6 +24,8 @@ jobs:
         working-directory: source
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Verify and extract source archive
         working-directory: .
         run: |
@@ -81,4 +83,4 @@ jobs:
           name: NIKO-JARVIS-RC3-test-arm64
           path: source/output/
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7
